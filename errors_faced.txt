@@ -1,0 +1,26 @@
+Valura AI Investment Microservice - Errors Faced & Resolutions
+
+1. Windows PowerShell Virtual Environment (venv) Execution
+   - Error: When trying to run `venv\Scripts\python -m pytest tests/ -v`, PowerShell failed with an `ObjectNotFound` command exception, and `conda-script.py shell.powershell hook` failed to create a process.
+   - Cause: Mixing of Miniconda global configurations with a local standard Python `venv` caused PATH and execution policy conflicts in PowerShell.
+   - Resolution: Bypassed the virtual environment wrapper entirely by invoking the absolute path to the local Python 3.13 executable (`C:\Users\D.Teju\AppData\Local\Programs\Python\Python313\python.exe`) to install dependencies and run tests globally/directly.
+
+2. Pytest-Asyncio Version Conflict
+   - Error: When running the test suite, warnings and potential failures occurred related to async test loops. The installed `pytest-asyncio` version was 1.3.0, but the project configurations and requirements were expecting behaviors standardized around `0.23.0+`.
+   - Cause: Dependency resolution installed the latest major version (1.x) which handles async test scopes differently than older versions.
+   - Resolution: Forcibly re-installed and locked `pytest-asyncio` to the correct compatible version (`>=0.23.0`) ensuring that `asyncio_mode = auto` worked correctly.
+
+3. Datetime Deprecation Warnings
+   - Error: `DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version.`
+   - Cause: Standard library `datetime.utcnow()` is deprecated in newer Python 3.11+ versions in favor of timezone-aware UTC implementations.
+   - Resolution: Refactored `src/session/memory.py` and `src/models.py` to use `datetime.now(timezone.utc)` instead.
+
+4. Duplicate Code Block Insertion
+   - Error: When patching `src/main.py` to add rate-limiting, the multi-replace tool accidentally duplicated the `error_stream()` block, resulting in syntactically dead/duplicated code.
+   - Cause: An overlap in the replacement chunk's target content context.
+   - Resolution: Used the `replace_file_content` tool to target the precise line numbers and delete the redundant generator block.
+
+5. Inaccurate Annualized Return Calculation
+   - Error: Initial implementation used a hardcoded 1.5-year holding period for all assets.
+   - Cause: Simplifying assumption made during initial scaffolding.
+   - Resolution: Refactored `_calculate_performance` to parse the ISO 8601 `purchased_at` strings and compute a precise, capital-weighted time average for annualized returns.

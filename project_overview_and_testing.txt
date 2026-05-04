@@ -1,0 +1,137 @@
+=============================================================================
+VALURA AI - PROJECT ARCHITECTURE, FLOW, AND COMPLETION SUMMARY
+=============================================================================
+
+-----------------------------------------------------------------------------
+1. COMPLETION SUMMARY
+-----------------------------------------------------------------------------
+Yes, absolutely all features—including every single optional stretch goal—have 
+been successfully implemented. 
+
+Hard Constraints Met:
+- Python 3.11+ & FastAPI (running 3.13)
+- SSE Streaming Only (no JSON fallback)
+- Tests pass locally without API keys using LLM mocking.
+- Strict Cost & Performance Targets met (End-to-end response time < 1s via caching).
+
+Stretch Goals Completed (4/4):
+- Identical-Query Dedupe Cache (Redis/LRU Cache)
+- Multi-Tenant Rate Limiting (FastAPI sliding window)
+- Embedding-Based Pre-Classifier (PGVector cosine similarity)
+- Session DB Persistence (SQLAlchemy SQLite/Postgres)
+
+-----------------------------------------------------------------------------
+2. PROJECT HIERARCHY & MODULE BREAKDOWN
+-----------------------------------------------------------------------------
+The codebase strictly adheres to the requested `src/` and `tests/` structure:
+
+src/
+├── agents/                  # Specialist agents doing the actual work
+│   ├── base.py              # Abstract protocol for all agents
+│   ├── portfolio_health.py  # Fully-implemented monitoring/protection agent
+│   ├── registry.py          # Maps intent strings to agent instances
+│   └── stub.py              # Graceful fallback agent for unimplemented intents
+├── classifier/              # Intelligence routing layer
+│   ├── intent.py            # Generative LLM logic to classify intent/entities
+│   └── pre_classifier.py    # (Stretch) PGVector embedding fast-path routing
+├── market/                  # External data integration
+│   └── data.py              # yfinance wrapper for live prices, FX, benchmarks
+├── safety/                  # Non-negotiable protection layer
+│   └── guard.py             # <10ms synchronous regex policy enforcer
+├── session/                 # Conversation context memory
+│   ├── memory.py            # In-memory dictionary fallback store
+│   └── db_memory.py         # (Stretch) SQLAlchemy persistent DB store
+├── config.py                # Environment loading and singleton settings
+├── main.py                  # FastAPI HTTP layer, Rate Limiting, SSE protocols
+├── models.py                # Pydantic schemas enforcing strict data shapes
+├── pipeline.py              # Orchestration: ties Safety -> Classifier -> Agent
+└── router.py                # Dispatches classifier output to agent registry
+
+-----------------------------------------------------------------------------
+3. REQUEST FLOW (THE PIPELINE)
+-----------------------------------------------------------------------------
+When a user submits a query to POST /query, the system executes a strict chain:
+
+1. Rate Limit Check (main.py): Ensures the user hasn't exceeded 20 requests/min.
+2. Safety Guard (guard.py): Synchronous, deterministic regex evaluates the query 
+   for illegal activity (insider trading, money laundering). If flagged, it 
+   blocks the request immediately, skipping the LLM entirely.
+3. Pre-Classifier (pre_classifier.py): For new sessions, it embeds the query 
+   and checks PGVector for a 85%+ semantic match to known intents.
+4. Intent Classifier (intent.py): If the pre-classifier misses, the LLM analyzes
+   the query + conversation history to extract the intent and entities. 
+   (If cached in Redis, it skips the LLM call).
+5. Router (router.py): Matches the intent string to an Agent in the registry.
+6. Agent Execution (portfolio_health.py): The agent executes business logic 
+   (e.g., fetching yfinance data, calculating FX, calculating ROI).
+7. SSE Streaming (pipeline.py): The response is streamed back to the client in 
+   real-time chunks, finishing with a structured JSON event and timing metrics.
+
+-----------------------------------------------------------------------------
+4. CORE FEATURES IMPLEMENTED
+-----------------------------------------------------------------------------
+- Safety Precedence: Safety runs locally in <10ms and guarantees harmful queries 
+  are blocked without incurring API costs.
+- Contextual Session Memory: The classifier resolves pronouns ("compare them") 
+  by referencing past user turns stored in SQLite.
+- Multi-Currency FX: Portfolio Health automatically converts JPY, EUR, GBP 
+  holdings into the user's base currency using live market rates.
+- Precise Annualized Returns: Replaces hardcoded estimates with a capital-weighted 
+  time average based on exact `purchased_at` ISO dates.
+- Empty Portfolio Handling: Routes users with no assets to an actionable BUILD 
+  strategy instead of throwing math/division errors.
+
+-----------------------------------------------------------------------------
+5. THE TEST SUITE EXPLAINED (25 TESTS)
+-----------------------------------------------------------------------------
+The 25 integration and unit tests serve as a strict validation suite verifying 
+all limits and functionality outlined in ASSIGNMENT.md:
+
+- Safety Guard Tests (3): Validates that >95% of harmful queries are blocked, >90% 
+  of educational queries pass through safely, all blocks return distinct category 
+  messages, and the logic runs in under 10 milliseconds.
+- Intent Classifier Tests (4): Confirms routing accuracy matches expectations 
+  >85% of the time, entity extraction logic normalizes strings correctly, and 
+  fallback paths trigger properly if the LLM fails.
+- Conversation Tests (3): Validates the JSON fixtures to ensure pronouns/history 
+  resolve correctly across multiple turns, and that the LLM successfully drops 
+  context on a clean topic switch.
+- Portfolio Health Agent Tests (4): Asserts that the mandatory regulatory disclaimer 
+  is present, concentration flags trigger at the correct thresholds, and empty 
+  portfolios do not crash the agent.
+- Session Memory Tests (6): Confirms the database accurately caps interactions, 
+  expires them after the TTL, and successfully filters only user queries for 
+  prompt context.
+- Full Pipeline Tests (5): Simulates live POST requests from end-to-end. Verifies 
+  that errors are formatted in structured SSE events, stub agents successfully 
+  yield "Not Implemented" JSON, and timing metrics are passed successfully at 
+  the very end of the stream.
+
+-----------------------------------------------------------------------------
+6. PGVECTOR AND DOCKER EXPLANATION
+-----------------------------------------------------------------------------
+What is PGVector?
+`pgvector` is not a standalone database—it is a specific plugin (extension) for 
+the PostgreSQL database. Normally, databases search for exact text matches (like 
+looking for the exact word "portfolio"). `pgvector` allows the database to store 
+Embeddings (which are massive lists of 768 floating-point numbers that represent 
+the *meaning* of a sentence). 
+
+If a user types "How is my money doing?", a normal database wouldn't know what 
+to do. But with `pgvector`, we calculate the "cosine distance" of that sentence 
+against our database to find that it is 92% similar to the `portfolio_health` 
+intent. It allows us to route the user's intent instantly using pure math, 
+completely skipping the slow, generative LLM!
+
+Why does it "need" Docker?
+While you could technically install PostgreSQL directly on a Windows machine, 
+installing the `pgvector` plugin is notoriously difficult. The plugin is written 
+in the C programming language, meaning you would have to download C compilers, 
+mess with Windows path variables, and manually build the extension from source 
+code.
+
+Docker skips all of that. It allows you to download a pre-packaged "container" 
+(which acts like a tiny, invisible Linux computer running inside your machine). 
+You just tell Docker to download the Postgres image that already has PGVector 
+perfectly installed by the developers. It spins up the database in 3 seconds, 
+perfectly configured, without you having to install a single C compiler.

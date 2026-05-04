@@ -1,0 +1,40 @@
+Valura AI Investment Microservice - Implementation Plan
+
+1. Foundation & Configuration
+   - Setup `src/config.py` using `pydantic-settings` to load `GEMINI_API_KEY` and `GEMINI_MODEL` from the `.env` file.
+   - Define all shared data structures in `src/models.py` (e.g., `UserProfile`, `ClassifierResult`, `PortfolioHealthResponse`, `QueryRequest`, `SSEEvent`) using Pydantic to enforce strict type contracts.
+
+2. Safety Guard Layer (`src/safety/guard.py`)
+   - Implemented a synchronous, deterministic regex-based filter to execute in <10ms.
+   - Operates in two passes: first detects educational markers (e.g., "what is", "how does") to ensure high pass-through, then checks for harmful intents (e.g., "insider trading", "money laundering").
+   - Defined 7 distinct refusal messages mapped to different harmful policy violations.
+
+3. Intent Classifier (`src/classifier/intent.py`)
+   - Uses a single Google Gemini LLM call to classify queries into exactly one of 10 taxonomy intents.
+   - Implemented entity extraction mapping (tickers, currencies, rates, time periods).
+   - Added an in-memory LRU cache (`@lru_cache`) to deduplicate identical classification requests for improved performance and reduced API costs (Stretch Goal).
+
+4. Session Memory (`src/session/memory.py`)
+   - Implemented an in-memory, thread-safe dictionary store to track conversation turns.
+   - Features automatic TTL expiration and a cap on maximum turns to prevent unbounded memory growth.
+   - Injects previous user turns into the classifier to resolve pronouns and context (e.g., "compare them").
+
+5. Portfolio Health Agent (`src/agents/portfolio_health.py`)
+   - The primary fully-implemented specialist agent. 
+   - Uses `yfinance` to fetch live market prices, benchmark performance (e.g., S&P 500), and perform FX currency conversions for multi-currency portfolios.
+   - Calculates concentration risk (top position weights) and accurate capital-weighted annualized returns based on `purchased_at` dates.
+   - Generates plain-language, novice-friendly observations tailored to user risk profiles and edge cases (e.g., empty portfolios returning BUILD-oriented advice).
+
+6. Router & Pipeline (`src/router.py`, `src/pipeline.py`)
+   - The router dispatches the classified intent to the appropriate agent (falling back to a Stub Agent if the agent isn't implemented).
+   - The pipeline orchestrates the sequence: Safety Check -> Session Lookup -> Classify -> Route -> Agent Execution.
+   - Handles strict timeout limits (30s) and streams out data via Python async generators.
+
+7. FastAPI HTTP Layer (`src/main.py`)
+   - Exposes the single `POST /query` endpoint.
+   - Responses are streamed exclusively via Server-Sent Events (SSE) using `sse-starlette`.
+   - Includes a sliding-window rate limiter mapping to users (max 20 requests/minute) (Stretch Goal).
+
+8. Testing Suite (`tests/`)
+   - Built a comprehensive test suite (25 tests) targeting every specification constraint.
+   - Validates safety guard precision/recall, classifier routing accuracy (mocked LLM), conversation resolution, and SSE endpoint behavior.
