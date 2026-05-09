@@ -86,9 +86,9 @@ The safety guard must be $<10ms$ and absolutely reliable. An LLM call is too slo
 - **Pass 2:** Look for harmful action phrases (e.g., "help me trade", "hide profits").
 *Trade-off:* If a query matches both, educational takes precedence. This ensures we never falsely block a user trying to learn (hitting the ≥90% pass-through target), though it might occasionally let a cleverly disguised harmful query through to the LLM (where the classifier's informational safety verdict acts as a second pair of eyes).
 
-### 3. Session Persistence: In-Memory
-Sessions are maintained in memory (`dict` guarded by threading locks) with a TTL and maximum turn count.
-*Trade-off:* This means conversation history is lost on server restart. For this time-boxed assignment, it avoids the setup friction of Postgres or Redis. In production, I would swap this for Redis to support multi-worker horizontal scaling.
+### 3. Session Persistence: SQLite + SQLAlchemy
+Sessions are tracked in a robust database schema using SQLAlchemy.
+*Trade-off:* While the assignment allowed an in-memory dictionary, I chose to implement a real database (`sqlite:///sessions.db`) to ensure conversation history survives server restarts. By using SQLAlchemy, this can be instantly swapped to a production Postgres instance just by changing the `.env` variable, requiring zero code changes.
 
 ### 4. Market Data: `yfinance`
 Instead of mocking market data or requiring an MCP server, the Portfolio Health agent uses `yfinance` to fetch live prices, calculate benchmarks (like the S&P 500), and perform FX conversions for multi-currency portfolios.
@@ -113,14 +113,19 @@ The pipeline captures and emits timing metadata via the final `done` SSE event. 
 **The API Throttling Problem:** During local testing on a free-tier API key, Google's generative API occasionally throttled the classification step, pushing cold-start `classify_ms` to ~16 seconds (failing the constraint). 
 **The Solution:** To combat this and guarantee strict performance targets, I implemented an **LLM Deduplication Cache** (Stretch Goal). For common queries, the cache bypasses the LLM entirely, dropping `classify_ms` from 16,000ms to **0.06ms**, and bringing the end-to-end `total_ms` down to just **976 milliseconds**—vastly outperforming the 6-second budget.
 
+### 8. Extra-Curricular Decisions (Beyond the Spec)
+While not explicitly requested in the assignment, I implemented the following because they represent true production-grade architecture:
+- **Dynamic SQLAlchemy Persistence:** Instead of locking into one DB, the session store was built dynamically. It checks the `.env` file and gracefully falls back to local memory only if a database isn't provided.
+- **Time-Weighted Annualized Returns:** Rather than a simple average or hardcoded estimate, the Portfolio Health agent computes true annualized ROI by calculating the exact days elapsed since the `purchased_at` timestamp for each individual stock.
+- **Real-Time FX Conversions:** The agent actively detects foreign assets in the JSON fixtures (e.g., JPY, GBP, EUR) and dynamically fetches exchange rates from `yfinance` to unify the portfolio valuation into the user's base currency.
+
 ---
 
-## Environment Variables
+## Environment Configuration
 
-| Variable | Required | Description |
-|---|---|---|
-| `GEMINI_API_KEY` | **Yes** | Your Google Gemini API Key. |
-| `GEMINI_MODEL` | No | The model to use. Defaults to `gemini-2.0-flash`. |
-| `APP_ENV` | No | `development` or `production`. Defaults to `development`. |
+The microservice is fully configurable via the `.env` file (see `.env.example` for the template). 
 
-*Note: The `DATABASE_URL` (SQLite/Postgres), `PGVECTOR_DATABASE_URL` (Embedding pre-classifier), and `REDIS_URL` (Dedupe cache) mentioned in `.env.example` were fully implemented as optional stretch goals. You can leave them blank to fallback to purely local memory, or provide URLs to connect to those persistence layers!*
+**Key Configurations:**
+- **LLM Models:** Configurable to use ultra-fast, low-cost models like `gemini-2.0-flash` for the classifier and agent logic to easily hit the < $0.05 budget.
+- **Session Databases:** Set `DATABASE_URL` to point to a local `sqlite:///sessions.db` or a production Postgres instance. If left blank, it gracefully falls back to local memory.
+- **Optional Infrastructure:** You can optionally provide a `REDIS_URL` for the deduplication cache, or a `PGVECTOR_DATABASE_URL` for the embedding pre-classifier. Leaving these blank safely disables the stretch features without breaking the app.

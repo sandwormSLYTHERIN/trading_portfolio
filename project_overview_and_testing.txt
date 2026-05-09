@@ -135,3 +135,24 @@ Docker skips all of that. It allows you to download a pre-packaged "container"
 You just tell Docker to download the Postgres image that already has PGVector 
 perfectly installed by the developers. It spins up the database in 3 seconds, 
 perfectly configured, without you having to install a single C compiler.
+
+This is an excellent question and one that they will *almost certainly* ask you in a live interview after they watch your video. 
+
+Senior engineers are defined by their ability to critically analyze their own work and acknowledge technical debt. If you are asked this, here is a highly self-aware, senior-level response you can give:
+
+### 1. The Regex Safety Guard is fast, but brittle
+**The Weakness:** "While the Regex Safety Guard successfully hits the `< 10ms` latency constraint and easily passes the public test fixtures, I know that regex is fundamentally brittle for semantic safety. If a user employs complex prompt-injection techniques or uses slang that isn't in my hardcoded lists, the regex will eventually fail."
+**What I could have done better:** "If I had more time, I would replace the regex with a tiny, locally-hosted NLP classification model (like an ONNX-compiled DistilBERT). This would keep the latency under 10ms because it runs locally, but it would actually understand the *semantics* of the query rather than just blindly pattern-matching strings."
+
+### 2. Entity Normalization relies too heavily on the LLM
+**The Weakness:** "Right now, I am relying purely on the LLM's prompt instructions to normalize entities (e.g., hoping the LLM knows to return `'AAPL'` instead of `'Apple Inc'`). While Gemini is smart enough to do this most of the time, LLMs are inherently non-deterministic."
+**What I could have done better:** "I should have implemented a deterministic parsing library like `instructor` or `Pydantic` validators at the Python level. If the LLM hallucinates an entity format, a strict Pydantic validator would catch it, automatically throw a Validation Error, and force the LLM to retry and fix its own mistake before the Router ever sees it."
+
+### 3. Tight coupling to `yfinance`
+**The Weakness:** "Because I didn't want to overcomplicate the submission with a massive Model Context Protocol (MCP) server, I wired `yfinance` directly into the Portfolio Health Agent to fetch live prices."
+**What I could have done better:** "From an architectural standpoint, `yfinance` is incredibly unstable and rate-limits IP addresses quickly. I should have built a completely abstract `MarketDataProvider` interface. The agent would talk to the interface, and the interface could seamlessly swap between a `MockData` class for testing, `yfinance` for dev, and a real institutional API (like Bloomberg) for production, without having to change a single line of agent code."
+
+***
+
+**Why this is a perfect answer:** 
+It shows that you completely understand the assignment's constraints, you acknowledge *why* you made certain shortcuts (for time and simplicity), but you already know exactly what the enterprise-grade solution looks like. It screams "Team Lead."
